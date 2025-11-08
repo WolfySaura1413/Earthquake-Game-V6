@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Lisbon 1755</title>
+<style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+        background: #1a1a1a;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        min-height: 100vh;
+        font-family: 'Courier New', monospace;
+        color: #fff;
+    }
+    #gameContainer { text-align: center; }
+
+    canvas {
+        border: 4px solid #8b7355;
+        background: #2a2a2a;
+        image-rendering: pixelated;
+        image-rendering: crisp-edges;
+    }
+
+    .screen {
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        gap: 20px;
+        padding: 40px;
+    }
+    .screen.active { display: flex; }
+
+    h1 { font-size: 2.5em; color: #d4a574; text-shadow: 3px 3px 0 #000; }
+
+    /* Stained glass style buttons */
+    button {
+        padding: 15px 30px;
+        font-size: 1.2em;
+        font-family: 'Courier New', monospace;
+        background: linear-gradient(135deg, #ff6b6b, #ffa07a, #ffe66d, #a8e6cf, #4ecdc4, #dda0dd);
+        background-size: 300% 300%;
+        color: #fff;
+        border: 3px solid #5a2d0c;
+        cursor: pointer;
+        transition: all 0.4s;
+        border-radius: 12px;
+        box-shadow: 0 4px 6px rgba(0,0,0,0.5);
+    }
+    button:hover {
+        background-position: 100% 100%;
+        transform: scale(1.05);
+        box-shadow: 0 6px 10px rgba(0,0,0,0.6);
+    }
+
+    .controls {
+        background: #2a2a2a;
+        padding: 30px;
+        border: 3px solid #8b7355;
+        max-width: 500px;
+    }
+    .controls h2 { color: #d4a574; margin-bottom: 20px; }
+    .controls p { margin: 10px 0; font-size: 1.1em; }
+
+    .character-select { display: flex; gap: 30px; }
+    .char-option {
+        padding: 20px;
+        border: 3px solid #8b7355;
+        cursor: pointer;
+        transition: all 0.3s;
+        background: #3a3a3a;
+        border-radius: 10px;
+    }
+    .char-option:hover {
+        border-color: #d4a574;
+        transform: scale(1.05);
+    }
+    .char-option h3 { margin-bottom: 10px; color: #d4a574; }
+</style>
+</head>
+<body>
+<div id="gameContainer">
+    <div id="titleScreen" class="screen active">
+        <h1>LISBON 1755</h1>
+        <p style="font-size: 1.2em; margin: 20px 0;">The Great Earthquake</p>
+        <button id="startButton">START GAME</button>
+    </div>
+
+    <div id="characterScreen" class="screen">
+        <h1>Choose Your Character</h1>
+        <div class="character-select">
+            <div class="char-option" data-gender="female">
+                <h3>MAID</h3>
+                <p>A faithful servant of</p>
+                <p>the Convento do Carmo</p>
+            </div>
+            <div class="char-option" data-gender="male">
+                <h3>MARQUÊS</h3>
+                <p>A nobleman visiting</p>
+                <p>the holy grounds</p>
+            </div>
+        </div>
+    </div>
+
+    <div id="controlsScreen" class="screen">
+        <div class="controls">
+            <h2>CONTROLS</h2>
+            <p>🎮 <strong>Move:</strong> WASD or Arrow Keys</p>
+            <p>⬆️ <strong>Jump:</strong> Spacebar</p>
+            <p>💬 <strong>Interact:</strong> Enter</p>
+            <p style="margin-top: 20px; color: #d4a574;">Find the hidden collectible!</p>
+        </div>
+        <button id="controlsNext">Got it!</button>
+    </div>
+
+    <canvas id="gameCanvas" width="1000" height="600" style="display:none;"></canvas>
+</div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+let gameState = 'title';
+let playerGender = '';
+let player = null;
+let npcs = [];
+let interactables = [];
+let platforms = [];
+let collectible = null;
+let dialogBox = null;
+let enterPressed = false;
+let hasCollectible = false;
+let earthquakeStarted = false;
+let earthquakeTime = 0;
+let pauseTime = 0;
+let shakeOffset = { x: 0, y: 0 };
+let isOutside = false;
+let playerSpeech = null;
+let keys = {};
+let interactPrompt = null;
+
+// Key events
+window.addEventListener('keydown', e => {
+    if (keys[e.key.toLowerCase()]) return;
+    keys[e.key.toLowerCase()] = true;
+
+    if (e.key === 'Enter' && gameState === 'playing') {
+        if (!enterPressed) {
+            enterPressed = true;
+            if (dialogBox) dialogBox = null;
+            else checkInteraction();
+        }
+    }
+});
+window.addEventListener('keyup', e => {
+    keys[e.key.toLowerCase()] = false;
+    if (e.key === 'Enter') enterPressed = false;
+});
+
+// Screen buttons
+document.getElementById('startButton').addEventListener('click', () => {
+    showScreen('characterScreen');
+});
+
+document.querySelectorAll('.char-option').forEach(option => {
+    option.addEventListener('click', () => {
+        playerGender = option.dataset.gender;
+        showScreen('controlsScreen');
+    });
+});
+
+document.getElementById('controlsNext').addEventListener('click', () => {
+    showScreen('gameScreen');
+    startGame();
+});
+
+function showScreen(screenId) {
+    document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+    if (screenId === 'gameScreen') canvas.style.display = 'block';
+    else canvas.style.display = 'none';
+    const screen = document.getElementById(screenId);
+    if (screen) screen.classList.add('active');
+}
+
+// Initialize game
+function startGame() {
+    gameState = 'playing';
+    initGame();
+    gameLoop();
+}
+
+function initGame() {
+    player = { x: 100, y: 450, w: 28, h: 36, vx:0, vy:0, speed:3.5, jumpPower:11, grounded:true, facingRight:true };
+    
+    platforms = [
+        { x: 200, y: 380, w: 100, h: 15 },
+        { x: 350, y: 320, w: 100, h: 15 },
+        { x: 550, y: 280, w: 120, h: 15 }
+    ];
+
+    collectible = { x: 560, y: 245, w:20, h:24, found:false };
+
+    interactables = [
+        { x: 750, y: 450, w:40, h:50, type:'candle', lit:true },
+        { x: 850, y: 430, w:60, h:70, type:'altar' },
+        { x: 100, y: 350, w:50, h:60, type:'statue' },
+        { x: 920, y: 250, w:50, h:60, type:'cat' }
+    ];
+
+    npcs = [
+        { x: 250, y: 450, name:'Sister Maria', dialogue:'Bless you, child.', talked:false, mood:'happy', outfit:'nun' },
+        { x: 450, y: 450, name:'Father António', dialogue:'God protects this holy place.', talked:false, mood:'content', outfit:'priest' },
+        { x: 600, y: 450, name:'Brother João', dialogue:'Something feels wrong today...', talked:false, mood:'worried', outfit:'monk' },
+        { x: 800, y: 450, name:'His Holiness', dialogue:'The Lord works in mysterious ways.', talked:false, isPope:true, mood:'serious', outfit:'pope' }
+    ];
+}
+
+// Basic interaction check
+function checkInteraction() {
+    if (earthquakeStarted || dialogBox) return;
+
+    for (let npc of npcs) {
+        const dist = Math.abs(player.x - npc.x);
+        if (dist < 60) {
+            dialogBox = { npc: npc, text: npc.dialogue, name: npc.name };
+            npc.talked = true;
+            if (npc.isPope) {
+                setTimeout(() => { dialogBox = null; earthquakeStarted = true; pauseTime = 0; }, 100);
+            }
+            return;
+        }
+    }
+
+    for (let obj of interactables) {
+        const dist = Math.abs(player.x - obj.x);
+        if (dist < 60) {
+            dialogBox = { text: 'You see a ' + obj.type + '.', name: obj.type, special:true };
+            return;
+        }
+    }
+
+    if (!hasCollectible && collectible && !collectible.found) {
+        const dist = Math.sqrt((player.x - collectible.x)**2 + (player.y - collectible.y)**2);
+        if (dist < 50) {
+            collectible.found = true;
+            hasCollectible = true;
+            dialogBox = { text: 'You found the Sacred Chalice!', name: 'Sacred Discovery', special:true };
+        }
+    }
+}
+
+// Game loop functions (simplified for demo)
+function update() {
+    if (gameState !== 'playing') return;
+
+    if (keys['a'] || keys['arrowleft']) { player.vx = -player.speed; player.facingRight = false; }
+    else if (keys['d'] || keys['arrowright']) { player.vx = player.speed; player.facingRight = true; }
+    else player.vx = 0;
+
+    if ((keys[' '] || keys['w'] || keys['arrowup']) && player.grounded) {
+        player.vy = -player.jumpPower; player.grounded = false;
+    }
+
+    player.vy += 0.6;
+    player.x += player.vx;
+    player.y += player.vy;
+
+    player.grounded = false;
+    for (let plat of platforms) {
+        if (player.x + player.w > plat.x && player.x < plat.x + plat.w) {
+            if (player.y + player.h >= plat.y && player.y + player.h <= plat.y + 20 && player.vy >= 0) {
+                player.y = plat.y - player.h; player.vy = 0; player.grounded = true;
+            }
+        }
+    }
+    if (player.y >= 450) { player.y = 450; player.vy = 0; player.grounded = true; }
+
+    if (player.x < 0) player.x = 0;
+    if (player.x > 1000 - player.w) player.x = 1000 - player.w;
+}
+
+function draw() {
+    ctx.fillStyle = '#2a2a2a';
+    ctx.fillRect(0,0,1000,600);
+
+    // Draw player
+    ctx.fillStyle = playerGender === 'female' ? '#6b4423' : '#8b0000';
+    ctx.fillRect(player.x, player.y + 12, 28, 28);
+
+    // NPCs
+    for (let npc of npcs) ctx.fillRect(npc.x, npc.y, 28, 36);
+
+    // Collectible
+    if (collectible && !collectible.found) {
+        ctx.fillStyle = '#ffd700';
+        ctx.fillRect(collectible.x, collectible.y, collectible.w, collectible.h);
+    }
+
+    // Dialog box
+    if (dialogBox) {
+        ctx.fillStyle = 'rgba(0,0,0,0.8)';
+        ctx.fillRect(200, 400, 600, 150);
+        ctx.fillStyle = '#fff';
+        ctx.font = '18px Courier New';
+        ctx.fillText(dialogBox.name + ': ' + dialogBox.text, 220, 450);
+    }
+}
+
+function gameLoop() {
+    update();
+    draw();
+    requestAnimationFrame(gameLoop);
+}
+</script>
+</body>
+</html>
